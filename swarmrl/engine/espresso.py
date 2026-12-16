@@ -26,6 +26,44 @@ except ModuleNotFoundError:
     logger.warning("Could not find espressomd. Features will not be available")
 
 
+def _lb_fluid_class():
+    """
+    Lattice-Boltzmann fluid class of the installed ESPResSo.
+
+    The released ESPResSo 5.0.x versions provide ``espressomd.lb.LBFluid``.
+    The old name ``espressomd.lb.LBFluidWalberla`` is kept as a fallback for
+    development versions that still use it.
+
+    Returns
+    -------
+    cls : type
+        The LB fluid class.
+    """
+    if hasattr(espressomd.lb, "LBFluid"):
+        return espressomd.lb.LBFluid
+    return espressomd.lb.LBFluidWalberla
+
+
+def _virtual_site_kwargs() -> dict:
+    """
+    Keyword arguments needed to create a virtual site in the installed ESPResSo.
+
+    In the released ESPResSo 5.0.x versions there is no ``virtual`` particle
+    property: a particle becomes a virtual site through ``vs_auto_relate_to()``
+    and ``ParticleHandle`` has the ``is_virtual()`` method. Older versions
+    (4.2 and some development snapshots) still require ``virtual=True``.
+
+    Returns
+    -------
+    kwargs : dict
+        An empty dict if ``ParticleHandle`` has ``is_virtual()``, otherwise
+        ``{"virtual": True}``.
+    """
+    if hasattr(espressomd.particle_data.ParticleHandle, "is_virtual"):
+        return {}
+    return {"virtual": True}
+
+
 @dataclasses.dataclass()
 class MDParams:
     """
@@ -201,7 +239,7 @@ class EspressoMD(Engine):
         self._init_system()
 
         self.colloids = list()
-        self.lbf: espressomd.lb.LBFluidWalberla = None
+        self.lbf = None
 
         # register to lookup which type has which radius
         self.colloid_radius_register = {}
@@ -663,7 +701,10 @@ class EspressoMD(Engine):
             dist_to_center = (-1) ** k * (k // 2 + 1) * point_dist
             pos_virt = center_pos + dist_to_center * director
             virtual_partcl = self.system.part.add(
-                pos=pos_virt, director=director, virtual=True, type=rod_particle_type
+                pos=pos_virt,
+                director=director,
+                type=rod_particle_type,
+                **_virtual_site_kwargs(),
             )
             virtual_partcl.vs_auto_relate_to(center_part)
             self.colloids.append(virtual_partcl)
@@ -797,7 +838,10 @@ class EspressoMD(Engine):
             dist_to_center = (-1) ** k * (k // 2 + 1) * point_dist
             pos_virt = center_pos + dist_to_center * director
             virtual_partcl = self.system.part.add(
-                pos=pos_virt, director=director, virtual=True, type=cross_particle_type
+                pos=pos_virt,
+                director=director,
+                type=cross_particle_type,
+                **_virtual_site_kwargs(),
             )
             virtual_partcl.vs_auto_relate_to(center_part)
             self.colloids.append(virtual_partcl)
@@ -807,7 +851,10 @@ class EspressoMD(Engine):
             dist_to_center = (-1) ** k * (k // 2 + 1) * point_dist
             pos_virt = center_pos + dist_to_center * director
             virtual_partcl = self.system.part.add(
-                pos=pos_virt, director=director, virtual=True, type=cross_particle_type
+                pos=pos_virt,
+                director=director,
+                type=cross_particle_type,
+                **_virtual_site_kwargs(),
             )
             virtual_partcl.vs_auto_relate_to(center_part)
             self.colloids.append(virtual_partcl)
@@ -1058,7 +1105,7 @@ class EspressoMD(Engine):
                 "GPU support is not yet implemented. Stay tuned tho"
             )
 
-        lbf = espressomd.lb.LBFluidWalberla(
+        lbf = _lb_fluid_class()(
             tau=lb_time_step.m_as("sim_time"),
             kT=(self.params.temperature * self.ureg.boltzmann_constant).m_as(
                 "sim_energy"
